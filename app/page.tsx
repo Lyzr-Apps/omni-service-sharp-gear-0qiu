@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { callAIAgent } from '@/lib/aiAgent'
+import { useLyzrAgentEvents, LyzrAgentEvent } from '@/lib/lyzrAgentEvents'
 import { getDocuments, uploadAndTrainDocument, deleteDocuments, crawlWebsite } from '@/lib/ragKnowledgeBase'
 import { cn, generateUUID } from '@/lib/utils'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
@@ -320,6 +321,9 @@ function getStatusColor(status: ConversationStatus | string) {
     case 'resolved': return 'bg-gray-100 text-gray-600'
     case 'pending': return 'bg-amber-100 text-amber-700'
     case 'escalated': return 'bg-red-100 text-red-700'
+    case 'in_progress': return 'bg-blue-100 text-blue-700'
+    case 'completed': case 'success': return 'bg-emerald-100 text-emerald-700'
+    case 'failed': return 'bg-red-100 text-red-700'
     default: return 'bg-gray-100 text-gray-600'
   }
 }
@@ -445,14 +449,37 @@ function AppHeader({ activeNav, sampleData }: { activeNav: NavSection; sampleDat
 // CHAT CONSOLE SCREEN
 // ============================================================================
 
-function ChatConsoleScreen({ sampleData }: { sampleData: boolean }) {
+interface AgentLiveStatus {
+  isConnected: boolean
+  isProcessing: boolean
+  lastThinkingMessage: string | null
+  eventCount: number
+  activeAgentName: string | null
+}
+
+function ChatConsoleScreen({ sampleData, onLiveStatusChange }: { sampleData: boolean; onLiveStatusChange?: (status: AgentLiveStatus) => void }) {
   const [conversations, setConversations] = useState<Conversation[]>(sampleData ? MOCK_CONVERSATIONS : [])
   const [selectedConvId, setSelectedConvId] = useState<string | null>(sampleData ? MOCK_CONVERSATIONS[0].id : null)
   const [channelFilter, setChannelFilter] = useState<ChannelFilter>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [inputMessage, setInputMessage] = useState('')
   const [sending, setSending] = useState(false)
+  const [showActivityLog, setShowActivityLog] = useState(false)
   const messagesEndRef = useRef<HTMLDivElement>(null)
+
+  const selectedConvForHook = conversations.find((c) => c.id === selectedConvId) || null
+  const agentEvents = useLyzrAgentEvents(selectedConvForHook?.sessionId || null)
+
+  // Report live status to parent for AgentStatusPanel
+  useEffect(() => {
+    onLiveStatusChange?.({
+      isConnected: agentEvents.isConnected,
+      isProcessing: agentEvents.isProcessing,
+      lastThinkingMessage: agentEvents.lastThinkingMessage,
+      eventCount: agentEvents.events.length,
+      activeAgentName: agentEvents.activeAgentName,
+    })
+  }, [agentEvents.isConnected, agentEvents.isProcessing, agentEvents.lastThinkingMessage, agentEvents.events.length, agentEvents.activeAgentName, onLiveStatusChange])
 
   useEffect(() => {
     if (sampleData) {
@@ -513,6 +540,7 @@ function ChatConsoleScreen({ sampleData }: { sampleData: boolean }) {
     )
     setInputMessage('')
     setSending(true)
+    agentEvents.setProcessing(true)
 
     try {
       const result = await callAIAgent(msg, CHAT_AGENT_ID, { session_id: convToUse.sessionId })
@@ -569,8 +597,9 @@ function ChatConsoleScreen({ sampleData }: { sampleData: boolean }) {
       )
     } finally {
       setSending(false)
+      agentEvents.setProcessing(false)
     }
-  }, [inputMessage, sending, selectedConv])
+  }, [inputMessage, sending, selectedConv, agentEvents])
 
   return (
     <div className="flex h-full">
@@ -708,18 +737,118 @@ function ChatConsoleScreen({ sampleData }: { sampleData: boolean }) {
                 ))}
                 {sending && (
                   <div className="flex justify-end">
-                    <div className="max-w-[75%] rounded-2xl rounded-br-md px-4 py-3" style={{ background: 'hsl(160, 85%, 30%)' }}>
+                    <div className="max-w-[85%] rounded-2xl rounded-br-md px-4 py-3 space-y-2" style={{ background: 'hsl(160, 85%, 30%)' }}>
+                      {/* Connection & Agent Info */}
                       <div className="flex items-center gap-2">
-                        <div className="w-2 h-2 rounded-full bg-white/60 animate-bounce" />
-                        <div className="w-2 h-2 rounded-full bg-white/60 animate-bounce" style={{ animationDelay: '0.1s' }} />
-                        <div className="w-2 h-2 rounded-full bg-white/60 animate-bounce" style={{ animationDelay: '0.2s' }} />
+                        {agentEvents.isConnected ? (
+                          <div className="w-2 h-2 rounded-full bg-emerald-300 animate-pulse" />
+                        ) : (
+                          <HiArrowPath className="w-3 h-3 text-white/60 animate-spin" />
+                        )}
+                        <span className="text-[11px] text-white/80 font-medium">
+                          {agentEvents.activeAgentName || 'Agent'} {agentEvents.isConnected ? 'processing' : 'connecting'}...
+                        </span>
                       </div>
+                      {/* Live Thinking Message */}
+                      {agentEvents.lastThinkingMessage ? (
+                        <div className="text-[11px] text-white/70 leading-relaxed border-t border-white/10 pt-2">
+                          <div className="flex items-start gap-1.5">
+                            <FiActivity className="w-3 h-3 text-white/50 mt-0.5 flex-shrink-0" />
+                            <span className="line-clamp-3">{agentEvents.lastThinkingMessage}</span>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2 pt-1">
+                          <div className="w-1.5 h-1.5 rounded-full bg-white/50 animate-bounce" />
+                          <div className="w-1.5 h-1.5 rounded-full bg-white/50 animate-bounce" style={{ animationDelay: '0.1s' }} />
+                          <div className="w-1.5 h-1.5 rounded-full bg-white/50 animate-bounce" style={{ animationDelay: '0.2s' }} />
+                        </div>
+                      )}
+                      {/* Event Count */}
+                      {agentEvents.events.length > 0 && (
+                        <div className="flex items-center gap-2 text-[10px] text-white/50">
+                          <span>{agentEvents.events.length} event{agentEvents.events.length !== 1 ? 's' : ''} received</span>
+                          <button
+                            onClick={(e) => { e.stopPropagation(); setShowActivityLog(!showActivityLog) }}
+                            className="underline hover:text-white/70 transition-colors"
+                          >
+                            {showActivityLog ? 'hide log' : 'view log'}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
                 <div ref={messagesEndRef} />
               </div>
             </ScrollArea>
+
+            {/* Agent Activity Log Panel */}
+            {showActivityLog && agentEvents.events.length > 0 && (
+              <div className="border-t border-white/[0.18] bg-gray-50/80 backdrop-blur-[8px]">
+                <div className="flex items-center justify-between px-4 py-2 border-b border-gray-200/50">
+                  <div className="flex items-center gap-2">
+                    <FiActivity className="w-3.5 h-3.5 text-emerald-600" />
+                    <span className="text-xs font-semibold text-gray-700">Agent Activity Log</span>
+                    <Badge className="bg-emerald-100 text-emerald-700 text-[9px] px-1.5 py-0 hover:bg-emerald-100">
+                      {agentEvents.events.length}
+                    </Badge>
+                  </div>
+                  <button
+                    onClick={() => setShowActivityLog(false)}
+                    className="text-gray-400 hover:text-gray-600 transition-colors"
+                  >
+                    <HiChevronDown className="w-4 h-4" />
+                  </button>
+                </div>
+                <ScrollArea className="h-36">
+                  <div className="p-3 space-y-1.5">
+                    {agentEvents.events.map((evt, idx) => {
+                      const isThinking = evt.event_type === 'thinking_log' || !!evt.thinking
+                      const isTool = evt.event_type === 'tool_calling' || evt.feature === 'tool_calling'
+                      const isError = evt.level === 'ERROR' || evt.level === 'error'
+                      const isCompleted = evt.status === 'completed' || evt.status === 'success'
+
+                      return (
+                        <div
+                          key={evt.log_id || idx}
+                          className={cn(
+                            'flex items-start gap-2 px-3 py-2 rounded-lg text-[11px] leading-relaxed',
+                            isError ? 'bg-red-50 text-red-700' :
+                            isThinking ? 'bg-purple-50 text-purple-700' :
+                            isTool ? 'bg-blue-50 text-blue-700' :
+                            isCompleted ? 'bg-emerald-50 text-emerald-700' :
+                            'bg-white/60 text-gray-600'
+                          )}
+                        >
+                          <div className="flex-shrink-0 mt-0.5">
+                            {isError ? <HiExclamationCircle className="w-3 h-3" /> :
+                             isThinking ? <HiInformationCircle className="w-3 h-3" /> :
+                             isTool ? <HiArrowPath className="w-3 h-3" /> :
+                             isCompleted ? <HiCheckCircle className="w-3 h-3" /> :
+                             <HiClock className="w-3 h-3" />}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 mb-0.5">
+                              <span className="font-medium truncate">
+                                {evt.agent_name || evt.feature || evt.event_type}
+                              </span>
+                              {evt.tool_name && (
+                                <Badge variant="outline" className="text-[8px] px-1 py-0">{evt.tool_name}</Badge>
+                              )}
+                              <span className={cn('text-[8px] px-1 py-0 rounded-full', getStatusColor(evt.status))}>
+                                {evt.status}
+                              </span>
+                            </div>
+                            <p className="truncate">{evt.thinking || evt.message}</p>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </ScrollArea>
+              </div>
+            )}
 
             {/* Input Area */}
             <div className="p-4 border-t border-white/[0.18] bg-white/40">
@@ -1622,7 +1751,16 @@ function KnowledgeBaseScreen() {
 // AGENT STATUS COMPONENT
 // ============================================================================
 
-function AgentStatusPanel({ activeAgentId }: { activeAgentId: string | null }) {
+function AgentStatusPanel({ activeAgentId, liveStatus }: {
+  activeAgentId: string | null
+  liveStatus?: {
+    isConnected: boolean
+    isProcessing: boolean
+    lastThinkingMessage: string | null
+    eventCount: number
+    activeAgentName: string | null
+  }
+}) {
   const agents = [
     { id: CHAT_AGENT_ID, name: 'Chat Support Agent', purpose: 'Handles text-based customer interactions across chat, WhatsApp, and email', type: 'JSON' },
     { id: VOICE_AGENT_ID, name: 'Voice Support Agent', purpose: 'Handles inbound phone/voice customer interactions with speech-to-speech', type: 'Voice' },
@@ -1631,23 +1769,51 @@ function AgentStatusPanel({ activeAgentId }: { activeAgentId: string | null }) {
   return (
     <Card className={cn(GLASS_CARD, 'mx-6 mb-6')}>
       <CardContent className="p-4">
-        <div className="flex items-center gap-2 mb-3">
-          <FiActivity className="w-4 h-4 text-emerald-600" />
-          <span className="text-xs font-semibold text-gray-700">Agent Status</span>
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            <FiActivity className="w-4 h-4 text-emerald-600" />
+            <span className="text-xs font-semibold text-gray-700">Agent Status</span>
+          </div>
+          {liveStatus && liveStatus.isConnected && (
+            <div className="flex items-center gap-1.5">
+              <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              <span className="text-[10px] text-emerald-600 font-medium">WebSocket Connected</span>
+            </div>
+          )}
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {agents.map((agent) => (
-            <div key={agent.id} className={cn('flex items-center gap-3 p-3 rounded-xl border transition-all duration-200', activeAgentId === agent.id ? 'border-emerald-300 bg-emerald-50/50' : 'border-gray-100 bg-white/30')}>
-              <div className={cn('w-2 h-2 rounded-full flex-shrink-0', activeAgentId === agent.id ? 'bg-emerald-500 animate-pulse' : 'bg-gray-300')} />
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <p className="text-xs font-medium text-gray-900 truncate">{agent.name}</p>
-                  <Badge variant="outline" className="text-[9px] px-1.5 py-0">{agent.type}</Badge>
+          {agents.map((agent) => {
+            const isActive = activeAgentId === agent.id
+            const isLiveAgent = liveStatus?.isProcessing && isActive
+
+            return (
+              <div key={agent.id} className={cn('flex items-center gap-3 p-3 rounded-xl border transition-all duration-200', isLiveAgent ? 'border-emerald-400 bg-emerald-50/70 shadow-sm' : isActive ? 'border-emerald-300 bg-emerald-50/50' : 'border-gray-100 bg-white/30')}>
+                <div className={cn('w-2 h-2 rounded-full flex-shrink-0', isLiveAgent ? 'bg-emerald-500 animate-pulse' : isActive ? 'bg-emerald-400' : 'bg-gray-300')} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <p className="text-xs font-medium text-gray-900 truncate">{agent.name}</p>
+                    <Badge variant="outline" className="text-[9px] px-1.5 py-0">{agent.type}</Badge>
+                    {isLiveAgent && (
+                      <Badge className="bg-emerald-100 text-emerald-700 text-[8px] px-1.5 py-0 hover:bg-emerald-100 animate-pulse">
+                        Processing
+                      </Badge>
+                    )}
+                  </div>
+                  {isLiveAgent && liveStatus?.lastThinkingMessage ? (
+                    <p className="text-[10px] text-emerald-600 truncate mt-0.5">{liveStatus.lastThinkingMessage}</p>
+                  ) : (
+                    <p className="text-[10px] text-gray-500 truncate">{agent.purpose}</p>
+                  )}
+                  {isLiveAgent && liveStatus && liveStatus.eventCount > 0 && (
+                    <div className="flex items-center gap-1 mt-1">
+                      <HiSignal className="w-3 h-3 text-emerald-500" />
+                      <span className="text-[9px] text-emerald-500">{liveStatus.eventCount} events</span>
+                    </div>
+                  )}
                 </div>
-                <p className="text-[10px] text-gray-500 truncate">{agent.purpose}</p>
               </div>
-            </div>
-          ))}
+            )
+          })}
         </div>
       </CardContent>
     </Card>
@@ -1663,6 +1829,11 @@ export default function Page() {
   const [sampleData, setSampleData] = useState(false)
   const [activeAgentId, setActiveAgentId] = useState<string | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [agentLiveStatus, setAgentLiveStatus] = useState<AgentLiveStatus | undefined>(undefined)
+
+  const handleLiveStatusChange = useCallback((status: AgentLiveStatus) => {
+    setAgentLiveStatus(status)
+  }, [])
 
   // Track active agent based on current section
   useEffect(() => {
@@ -1709,13 +1880,13 @@ export default function Page() {
 
         {/* Screen Content */}
         <div className="flex-1 overflow-y-auto">
-          {activeNav === 'chat' && <ChatConsoleScreen sampleData={sampleData} />}
+          {activeNav === 'chat' && <ChatConsoleScreen sampleData={sampleData} onLiveStatusChange={handleLiveStatusChange} />}
           {activeNav === 'voice' && <VoiceCallScreen sampleData={sampleData} />}
           {activeNav === 'analytics' && <AnalyticsScreen sampleData={sampleData} />}
           {activeNav === 'kb' && <KnowledgeBaseScreen />}
 
           {/* Agent Status */}
-          <AgentStatusPanel activeAgentId={activeAgentId} />
+          <AgentStatusPanel activeAgentId={activeAgentId} liveStatus={activeNav === 'chat' ? agentLiveStatus : undefined} />
         </div>
       </div>
 
