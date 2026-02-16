@@ -1,0 +1,14 @@
+{
+  "agent_name": "Voice Support Agent",
+  "agent_type": "voice",
+  "accessor": "voice",
+  "has_module_outputs": false,
+  "has_voice": true,
+  "has_knowledge_base": true,
+  "schema": {
+    "response_text": "string",
+    "query_category": "string (product_info | order_status | technical_support | general)",
+    "call_status": "string (active | resolved | escalated)",
+    "transcript_summary": "string"
+  }
+}

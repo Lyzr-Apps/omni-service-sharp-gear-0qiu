@@ -1,0 +1,26 @@
+{
+  "agent_name": "Chat Support Agent",
+  "agent_id": "69935e17865ba709e42ce378",
+  "description": "Handles all text-based customer interactions (website chat, WhatsApp, email). Searches product knowledge base to answer product inquiries, provide order information, and guide technical troubleshooting.",
+  "agent_type": "json",
+  "accessor": "result",
+  "auto_generated": true,
+  "response_schema": {
+    "response_text": "string",
+    "query_category": "string",
+    "confidence_level": "string",
+    "follow_up_needed": "boolean",
+    "suggested_actions": [
+      "string"
+    ]
+  },
+  "example_response": {
+    "response_text": "The main response text to the customer",
+    "query_category": "Category of the query: product_info, order_status, technical_support, general",
+    "confidence_level": "How confident the agent is: high, medium, low",
+    "follow_up_needed": false,
+    "suggested_actions": [
+      "sample string"
+    ]
+  }
+}
